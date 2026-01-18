@@ -1,6 +1,5 @@
 "use client";
-// File: components/MagnetLines.tsx
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useCallback } from 'react';
 
 export type MagnetLinesProps = {
   /** number of horizontal lines */
@@ -14,7 +13,7 @@ export type MagnetLinesProps = {
   className?: string;
   /** line thickness */
   thickness?: number;
-  /** line color (Tailwind class or raw color) - prefer tailwind classes for theming */
+  /** line color (Tailwind class or raw color) */
   colorClass?: string;
   /** disable the effect (static) */
   disabled?: boolean;
@@ -34,54 +33,8 @@ export default function MagnetLines({
   const rafRef = useRef<number | null>(null);
   const mouseRef = useRef({ x: -9999, y: -9999 });
 
-useEffect(() => {
-  const el = containerRef.current;
-  if (!el || disabled) return;
-
-  const touchOpts = { passive: true } as AddEventListenerOptions;
-
-  function onMove(e: MouseEvent) {
-    // el was checked above and is captured by closure
-    const rect = el.getBoundingClientRect();
-    mouseRef.current = { x: e.clientX - rect.left, y: e.clientY - rect.top };
-    schedule();
-  }
-
-  function onLeave() {
-    mouseRef.current = { x: -9999, y: -9999 };
-    schedule();
-  }
-
-  function onTouchMove(ev: TouchEvent) {
-    if (!ev.touches?.[0]) return;
-    const rect = el.getBoundingClientRect();
-    mouseRef.current = {
-      x: ev.touches[0].clientX - rect.left,
-      y: ev.touches[0].clientY - rect.top,
-    };
-    schedule();
-  }
-
-  el.addEventListener('mousemove', onMove);
-  el.addEventListener('mouseleave', onLeave);
-  el.addEventListener('touchmove', onTouchMove, touchOpts);
-  el.addEventListener('touchend', onLeave);
-
-  return () => {
-    el.removeEventListener('mousemove', onMove);
-    el.removeEventListener('mouseleave', onLeave);
-    el.removeEventListener('touchmove', onTouchMove, touchOpts as EventListenerOptions);
-    el.removeEventListener('touchend', onLeave);
-    if (rafRef.current) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-  };
-}, [disabled]);
-
-
-
-  function schedule() {
+  // Memoize schedule to prevent unnecessary re-renders/re-effects
+  const schedule = useCallback(() => {
     if (rafRef.current) return;
     rafRef.current = requestAnimationFrame(() => {
       rafRef.current = null;
@@ -91,35 +44,76 @@ useEffect(() => {
       const rect = el.getBoundingClientRect();
       const children = Array.from(el.querySelectorAll('[data-line-index]')) as HTMLElement[];
       const centerX = rect.width / 2;
-      const centerY = rect.height / 2;
 
       children.forEach((child) => {
         const index = Number(child.dataset.lineIndex);
-        // position of the line
         const lineY = (index + 0.5) * gap;
 
         const mx = mouseRef.current.x;
         const my = mouseRef.current.y;
 
-        // distance from cursor to line point (approximate using center of line horizontally)
         const dx = mx - centerX;
         const dy = my - lineY;
         const dist = Math.sqrt(dx * dx + dy * dy);
 
         // normalized influence (close => 1, far => 0)
-        const influence = Math.max(0, 1 - dist / (rect.width));
+        const influence = Math.max(0, 1 - dist / rect.width);
         const falloff = Math.pow(influence, strength);
 
         const tx = (dx / (rect.width / 2)) * maxTranslate * falloff;
-        const ty = (dy / (rect.height / 2)) * (maxTranslate / 3) * falloff; // smaller vertical adjust
+        const ty = (dy / (rect.height / 2)) * (maxTranslate / 3) * falloff;
 
-        // apply transform
         child.style.transform = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0)`;
       });
     });
-  }
+  }, [gap, strength, maxTranslate]);
 
-  // Build lines array ensuring we handle edge cases (count <=0 etc.)
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || disabled) return;
+
+    const touchOpts = { passive: true } as AddEventListenerOptions;
+
+    function onMove(e: MouseEvent) {
+      // The "!" tells TypeScript that 'el' is not null, 
+      // which we verified with the guard clause at the top of the effect.
+      const rect = el!.getBoundingClientRect();
+      mouseRef.current = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+      schedule();
+    }
+
+    function onLeave() {
+      mouseRef.current = { x: -9999, y: -9999 };
+      schedule();
+    }
+
+    function onTouchMove(ev: TouchEvent) {
+      if (!ev.touches?.[0]) return;
+      const rect = el!.getBoundingClientRect();
+      mouseRef.current = {
+        x: ev.touches[0].clientX - rect.left,
+        y: ev.touches[0].clientY - rect.top,
+      };
+      schedule();
+    }
+
+    el.addEventListener('mousemove', onMove);
+    el.addEventListener('mouseleave', onLeave);
+    el.addEventListener('touchmove', onTouchMove, touchOpts);
+    el.addEventListener('touchend', onLeave);
+
+    return () => {
+      el.removeEventListener('mousemove', onMove);
+      el.removeEventListener('mouseleave', onLeave);
+      el.removeEventListener('touchmove', onTouchMove, touchOpts as EventListenerOptions);
+      el.removeEventListener('touchend', onLeave);
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+  }, [disabled, schedule]);
+
   const safeCount = Math.max(0, Math.floor(count));
   const totalHeight = safeCount * gap - (safeCount > 0 ? gap - thickness : 0);
 
@@ -136,13 +130,14 @@ useEffect(() => {
           <div
             key={i}
             data-line-index={i}
-            className={`w-full ${colorClass} rounded-full`} 
-            style={{ height: thickness, transition: 'transform 220ms cubic-bezier(.2,.9,.2,1)' }}
+            className={`w-full ${colorClass} rounded-full`}
+            style={{ 
+              height: thickness, 
+              transition: 'transform 220ms cubic-bezier(.2,.9,.2,1)' 
+            }}
           />
         ))}
       </div>
     </div>
   );
 }
-
-
